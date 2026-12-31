@@ -48,6 +48,7 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
   const failures = new Set<string>();
   const unsupported: string[] = [];
   const matches: [Treatment, Treatment][] = [];
+  const actionGaps: Partial<Record<Treatment, { absent: number; interrupted: number }>> = {};
   const coverage: Partial<Record<Treatment, Coverage>> = {};
   const measurements: Partial<Record<Treatment, Measurement>> = {};
   for (const name of names) {
@@ -68,6 +69,11 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
       }
       const complete = actions.filter(action =>
         spans.some(span => span.start <= action.start && action.end <= span.end)).length;
+      // Count actions, not repeated output frames. Even full frame coverage
+      // in the wrong order cannot establish an uninterrupted action.
+      const absent = actions.filter(action =>
+        !spans.some(span => span.start < action.end && action.start < span.end)).length;
+      actionGaps[name] = { absent, interrupted: actions.length - complete - absent };
       actionCoverage = { complete, required: actions.length };
       if (complete !== actions.length) failures.add(name + ":incomplete-action");
     }
@@ -108,5 +114,5 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
     }
     measurements[name] = { frames, runs: runs.length, signature };
   }
-  return { measurements, coverage, matches, unsupported, failures: [...failures], creativeAcceptance: "unassessed" as const };
+  return { measurements, coverage, actionGaps, matches, unsupported, failures: [...failures], creativeAcceptance: "unassessed" as const };
 }
