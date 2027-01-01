@@ -126,6 +126,7 @@ test("published package contains the runnable Framekit CLI and MCP sources", asy
     bin?: Record<string, string>;
     exports?: Record<string, unknown>;
     dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
     files?: string[];
     scripts?: Record<string, string>;
   };
@@ -141,6 +142,10 @@ test("published package contains the runnable Framekit CLI and MCP sources", asy
     },
   });
   assert.equal(manifest.dependencies?.tsx, undefined, "published CLI must not depend on the development loader");
+  for (const tool of ["commitizen", "git-cz"]) {
+    assert.equal(manifest.dependencies?.[tool], undefined, `consumers should not install ${tool}`);
+    assert.ok(manifest.devDependencies?.[tool], `contributors still need ${tool}`);
+  }
   assert.deepEqual(manifest.files, ["bin", "dist-package", "NOTICE"]);
   assert.equal(manifest.scripts?.prepack, "pnpm run build:package");
   assert.match(manifest.scripts?.["build:package"] ?? "", /write-package-build-identity\.ts/);

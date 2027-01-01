@@ -105,10 +105,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
-    "commitizen": "^4.3.1",
     "fast-xml-parser": "^5.10.1",
     "fontkit": "^3.0.0",
-    "git-cz": "^4.9.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -120,7 +118,9 @@
     "@types/node": "24.19.5",
     "ajv": "8.20.0",
     "c8": "12.0.0",
+    "commitizen": "^4.3.1",
     "esbuild": "0.28.2",
+    "git-cz": "^4.9.0",
     "js-yaml": "4.3.3",
     "saxes": "6.0.0",
     "tsc-alias": "1.9.12",

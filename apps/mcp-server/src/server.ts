@@ -2183,9 +2183,15 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }).strict();
   registerValidatedTool(server, "headless.fcpxml.export", {
     description: "Export the inspected headless revision to a new FCPXML file for an explicit target. Check artifact.verified. This does not open Final Cut or create a native project.",
-    inputSchema: z.object({ projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema, outputPath: z.string().min(1), target: headlessFcpxmlTargetSchema })
+    inputSchema: z.object({
+      projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
+      outputPath: z.string().min(1), target: headlessFcpxmlTargetSchema,
+      sequenceDimensions: headlessRenderParametersSchema.pick({ width: true, height: true }).optional()
+        .describe("Set the sequence width and height in pixels to match a companion render. Omit to infer from source video. Asset formats and timeline frame duration are unchanged."),
+    })
       .describe(boundInputs + ' Copy expectedRevision and target as whole values.'),
-  }, async ({ projectId, sequenceId, expectedRevision, outputPath, target }) => sessionResult(() => requireHeadlessProjects().exportFcpxml(projectId, sequenceId, expectedRevision, outputPath, target)));
+  }, async ({ projectId, sequenceId, expectedRevision, outputPath, target, sequenceDimensions }) =>
+    sessionResult(() => requireHeadlessProjects().exportFcpxml(projectId, sequenceId, expectedRevision, outputPath, target, sequenceDimensions)));
   const headlessRoughCutRequestSchema = z.object({
     projectId: z.string().min(1),
     sequenceId: z.string().min(1),
