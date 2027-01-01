@@ -3077,6 +3077,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/release-gate-ci.test.ts": [
+      "\"full validation retains the release gate's own test evidence even when the second run fails\""
+    ],
     "tests/integration/git-hooks.test.ts": [
       "\"commit validation forces headless fixture isolation\"",
       "\"complete hook checks the active index without pnpm or working tree content\"",
@@ -3381,6 +3384,7 @@
       "\"split preview uses an explicit nonzero fractional frame grid without rounding\""
     ],
     "tests/integration/focused-runner.test.ts": [
+      "\"bounded test concurrency runs every selected file and rejects invalid limits\"",
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
