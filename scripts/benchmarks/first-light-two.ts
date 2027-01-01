@@ -12,6 +12,23 @@ type Reference = {
 // Single linked source, repeated in editorial order. The expected ranges come
 // from the reviewed proposal, never from the XML being examined.
 export function compareSecondCut(xml: string, expected: Reference, actualSourceDigest: string) {
+  return compareDocument(xml, expected, actualSourceDigest);
+}
+
+type Target = NonNullable<Parameters<typeof compareLinkedCut>[3]>;
+
+// Require separate destination and foreground observations for an editor export.
+// The document can corroborate the event and project, but not the library UID.
+export function compareSecondReadback(xml: string, expected: Reference, actualSourceDigest: string,
+  destination: Target, active: Target) {
+  for (const field of ["library", "event", "project", "sequence"] as const) {
+    const id = destination?.[field];
+    if (typeof id !== "string" || !id.trim() || active?.[field] !== id) throw new Error("FIRST_LIGHT_II: target");
+  }
+  return compareDocument(xml, expected, actualSourceDigest, active);
+}
+
+function compareDocument(xml: string, expected: Reference, actualSourceDigest: string, active?: Target) {
   if (!expected.revision.trim() || !expected.event.trim() || !expected.project.trim() ||
       !expected.sourceUrl.startsWith("file:///") || !/^[a-f0-9]{64}$/.test(expected.sourceDigest) ||
       expected.sourceDigest !== actualSourceDigest) throw new Error("FIRST_LIGHT_II: source or revision");
@@ -19,7 +36,7 @@ export function compareSecondCut(xml: string, expected: Reference, actualSourceD
     !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(frames) || frames <= 0)) {
     throw new Error("FIRST_LIGHT_II: invalid occurrences");
   }
-  const cut = compareLinkedCut(xml, expected.sourceUrl, { ...expected, frames: 680 });
+  const cut = compareLinkedCut(xml, expected.sourceUrl, { ...expected, frames: 680 }, active);
   return { scope: cut.scope, clips: cut.clips, cuts: cut.clips - 1, frames: cut.frames };
 }
 
