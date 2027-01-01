@@ -29,3 +29,19 @@ test("release gate is wired into local and CI validation", async () => {
   assert.match(workflow, /name: release-gate-\$\{\{ github\.run_id \}\}/);
   assert.match(workflow, /path: artifacts\/release-gate\/\$\{\{ github\.run_id \}\}/);
 });
+
+test("full validation retains the release gate's own test evidence even when the second run fails", async () => {
+  const workflow = await readFile(".github/action/test/action.yml", "utf8");
+  const steps = workflow.split("    - name: ");
+  const gate = steps.find(step => step.startsWith("Run v0.1.6 native-editing release gate"));
+  const upload = steps.find(step => step.startsWith("Upload release gate test results"));
+  assert.ok(gate && upload);
+  // The gate creates its output directory exclusively. A nested reporter would pre-create it.
+  const directory = "artifacts/release-gate-tests/${{ github.run_id }}-${{ github.run_attempt }}";
+  assert.ok(gate.includes(`FRAMEKIT_TEST_REPORT_DIR: ${directory}\n`));
+  assert.ok(gate.includes("run: pnpm run release-gate --output-dir artifacts/release-gate/"));
+  assert.ok(steps.indexOf(upload) > steps.indexOf(gate));
+  assert.ok(upload.includes("always() && inputs.validation-level == 'full'"));
+  assert.ok(upload.includes("name: release-gate-tests-${{ github.run_id }}-${{ github.run_attempt }}"));
+  for (const extension of ["json", "xml"]) assert.ok(upload.includes(`${directory}/*.${extension}`));
+});

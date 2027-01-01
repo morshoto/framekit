@@ -1971,6 +1971,16 @@ test("MCP native recovery evidence exposes only read-only unproven sender observ
     assert.equal(value.sender.status, "untracked");
     assert.equal(value.recoveryEligibility, "unavailable");
     assert.equal(value.nativeQuiescence, "unproven");
+    const sibling = path + ".dispatch-" + "e".repeat(64);
+    await writeFile(sibling, "{");
+    const conflict = JSON.parse(textFrom(await client.callTool({ name: "editor.native.recovery.evidence.inspect", arguments: {} })));
+    assert.equal(conflict.status, "recovery-required");
+    assert.deepEqual(conflict.reservation, value.reservation);
+    assert.equal(conflict.sender.status, "unknown");
+    assert.equal(conflict.nativeQuiescence, "unproven");
+    assert.equal(conflict.recoveryEligibility, "unavailable");
+    assert.deepEqual(conflict.safeNextActions, ["inspect", "retain-reservation"]);
+    assert.equal(await readFile(sibling, "utf8"), "{");
     assert.equal(await readFile(path, "utf8"), record);
     assert.deepEqual(calls, []);
   } finally {
