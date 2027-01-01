@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -102,8 +102,16 @@ test("watch reruns the selected test and cleans isolated state on termination", 
   // runner to finish the first cycle before triggering the watched edit.
   await until(() => output.includes('WANTED') && output.includes('duration_ms'));
   const { env } = JSON.parse(await readFile(join(root, 'observed.json'), 'utf8'));
-  await writeFile(join(root, files[0]!), (await readFile(join(root, files[0]!), 'utf8')).replace('WANTED', 'RERUN'));
+  // Node can register the watcher after printing the first summary.
+  const watched = join(root, files[0]!);
+  const edited = (await readFile(watched, 'utf8')).replace('WANTED', 'RERUN');
+  await writeFile(watched, edited);
+  const retry = setInterval(() => {
+    if (existsSync(watched)) writeFileSync(watched, edited + "\n");
+  }, 1000);
+  t.after(() => clearInterval(retry));
   await until(() => output.includes('RERUN'));
+  clearInterval(retry);
   child.kill('SIGTERM');
   await closed;
   assert.equal(existsSync(env.FRAMEKIT_TEST_STATE_DIR), false);
@@ -119,4 +127,32 @@ test('selection reports do not count a name filter as a selected file', async t 
   });
   const metadata = JSON.parse(await readFile(join(reports, 'all-metadata.json'), 'utf8'));
   assert.deepEqual(metadata.selectedFiles, [files[0]]);
+});
+
+test("bounded test concurrency runs every selected file and rejects invalid limits", async t => {
+  const { root, files } = await checkout(t);
+  const selected = [files[0]!, files[2]!];
+  for (const file of selected) {
+    await writeFile(join(root, file), `import test from 'node:test';
+      import { writeFileSync, unlinkSync } from 'node:fs';
+      test('${file}', async () => {
+        writeFileSync('worker.lock', '', { flag: 'wx' });
+        await new Promise(resolve => setTimeout(resolve, 250));
+        unlinkSync('worker.lock');
+      });`);
+  }
+  const reports = join(root, "reports");
+  const run = (limit: string) => exec(process.execPath, ["scripts/run-tests-with-isolated-home.mjs", ...selected], {
+    cwd: root, env: { ...childEnvironment, HOME: process.env.FRAMEKIT_TEST_ORIGINAL_HOME ?? process.env.HOME,
+      FRAMEKIT_TEST_REPORT_DIR: reports, FRAMEKIT_TEST_CONCURRENCY: limit },
+  });
+  for (const invalid of ["0", "-1", "1.5", "2x", "9007199254740992"]) {
+    await assert.rejects(run(invalid), /FRAMEKIT_TEST_CONCURRENCY/);
+  }
+  await run("1");
+  const metadata = JSON.parse(await readFile(join(reports, "all-metadata.json"), "utf8"));
+  assert.deepEqual(metadata.selectedFiles, selected.sort());
+  assert.equal(metadata.concurrency, 1);
+  const summary = JSON.parse(await readFile(join(reports, "all.json"), "utf8"));
+  assert.equal(summary.counts.passed, 2);
 });

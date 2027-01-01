@@ -20,6 +20,12 @@ if (selection.help) {
   process.stdout.write('Usage: pnpm test [suite] [--file path.test.ts|path.test.mjs] [--test-name-pattern regex] [--watch] [--check-only]\n');
   process.exit(0);
 }
+const limit = process.env.FRAMEKIT_TEST_CONCURRENCY;
+if (limit !== undefined && (!/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
+  process.stderr.write("FRAMEKIT_TEST_CONCURRENCY must be a positive integer\n");
+  process.exit(64);
+}
+const concurrency = limit === undefined ? undefined : Number(limit);
 const suiteName = selection.suite;
 const manifest = await loadTestSuiteManifest(repositoryRoot);
 const discoveredFiles = await discoverTestFiles(repositoryRoot);
@@ -130,7 +136,8 @@ const environment = {
 };
 
 try {
-  const flags = [selection.watch ? '--watch' : undefined,
+  const flags = [concurrency === undefined ? undefined : `--test-concurrency=${concurrency}`,
+    selection.watch ? '--watch' : undefined,
     ...(selection.pattern === undefined ? [] : ['--test-name-pattern', selection.pattern])].filter(Boolean);
   const exitCode = await runCommand(process.execPath, ["--import", "tsx", "--test", ...flags, ...testFiles], environment);
   process.exitCode = exitCode;
@@ -156,7 +163,7 @@ async function runCommand(command, args, environment) {
   if (reportDirectory) {
     const phase = args.includes("--import") ? suiteName : "documentation";
     const reporters = await prepareTestReport(reportDirectory, phase, {
-      suite: suiteName, testedSha,
+      suite: suiteName, testedSha, concurrency,
       skipPolicy: manifest.tests.filter(entry => testFiles.includes(entry.path)).flatMap(entry =>
         (entry.expectedSkips ?? []).map(rule => ({ ...rule, file: entry.path }))),
       candidateSha: process.env.FRAMEKIT_HEADLESS_RELEASE_GATE_CANDIDATE_SHA,
