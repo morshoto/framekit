@@ -29,7 +29,8 @@ for (const theme of ['light', 'dark']) {
     await page.keyboard.press('Enter');
     await expect(block.getByRole('status')).toHaveText('Copy unavailable');
     await expect(block.getByRole('status')).toBeVisible();
-    await info.attach('denied', { body: await block.screenshot(), contentType: 'image/png' });
+    await block.screenshot({ path: info.outputPath('denied.png') });
+    await info.attach('denied', { path: info.outputPath('denied.png'), contentType: 'image/png' });
     await page.keyboard.press('Space');
     await expect(block.getByRole('status')).toHaveText('Copied');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await command.locator('code').textContent());
@@ -47,6 +48,7 @@ for (const theme of ['light', 'dark']) {
       await expect.poll(() => config.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await info.attach('config', { body: await config.locator('..').screenshot(), contentType: 'image/png' });
+    await config.locator('..').screenshot({ path: info.outputPath('config.png') });
+    await info.attach('config', { path: info.outputPath('config.png'), contentType: 'image/png' });
   });
 }
