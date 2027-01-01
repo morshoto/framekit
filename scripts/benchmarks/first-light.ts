@@ -157,7 +157,7 @@ export function firstLightMatrix(observations: Record<typeof scenarios[number], 
     if (scenario === "rebuild") check(run.fromSource === true, "rebuild");
     if (previous !== null) {
       check(targetKeys.every(key => typeof previous?.[key] === "string" && previous[key].trim())
-        && previous.project !== active.project && previous.sequence !== active.sequence, "prior target");
+        && previous.library !== active.library && previous.project !== active.project && previous.sequence !== active.sequence, "prior target");
     }
     check([elapsedMs, toolCalls, errors].every(n => Number.isSafeInteger(n) && n >= 0) && toolCalls > 0, "metrics");
     check(run.shellCommands === 0 && run.repositoryReads === 0 && run.xmlChanges === 0
