@@ -1197,6 +1197,27 @@ test("production MCP exports an edited headless project as FCPXML without a roug
     assert.match(toolErrorText(protectedResult), /OUTPUT.*COLLISION/);
     assert.equal(await readFile(pending, "utf8"), "synthetic reservation");
     const originalXml = await readFile(outputPath, "utf8");
+    assert.match(originalXml, /<format id="r1"[^>]*width="320" height="180"/);
+    const deliveryPath = join(directory, "delivery.fcpxml");
+    const delivery = { ...args, expectedRevision: edit.after.timeline.revision, outputPath: deliveryPath,
+      sequenceDimensions: { width: 1920, height: 1080 } };
+    const fullHd = payload(await client.callTool({ name: "headless.fcpxml.export", arguments: delivery }));
+    assert.equal(fullHd.artifact.verified, true);
+    assert.deepEqual(fullHd.provenance.revision, exported.provenance.revision);
+    assert.equal(fullHd.provenance.timelineDigest, exported.provenance.timelineDigest);
+    assert.notEqual(fullHd.provenance.destination.projectUid, exported.provenance.destination.projectUid);
+    const xml = await readFile(deliveryPath, "utf8");
+    assert.match(xml, /<sequence format="r1"/);
+    assert.match(xml, /<format id="r1"[^>]*frameDuration="1\/30s" width="1920" height="1080"/);
+    assert.match(xml, /<format id="format-[^"]+"[^>]*width="320" height="180"/);
+    for (const sequenceDimensions of [{ width: 1920 }, { width: 0, height: 1080 }, { width: 1920, height: 0.5 }]) {
+      const invalidPath = join(directory, "invalid.fcpxml");
+      const invalid = await client.callTool({ name: "headless.fcpxml.export", arguments: {
+        ...delivery, outputPath: invalidPath, sequenceDimensions,
+      } });
+      assert.match(toolErrorText(invalid), /INPUT_INVALID/);
+      assert.equal(existsSync(invalidPath), false);
+    }
     const duplicate = await client.callTool({ name: "headless.fcpxml.export", arguments: { ...args, expectedRevision: edit.after.timeline.revision } });
     assert.match(toolErrorText(duplicate), /FCPXML_OUTPUT_EXISTS: /);
     assert.doesNotMatch(toolErrorText(duplicate), /EEXIST|\.tmp|link '/);

@@ -42,6 +42,7 @@ import {
   resolveMediaSource,
   type TimelineIrToFcpxmlResult,
   type TimelineIrToFcpxmlTarget,
+  type TimelineIrToFcpxmlOptions,
 } from "@framekit/final-cut/fcpxml";
 
 import { affectsFeedbackTarget, feedbackDifference, planReviewFeedback, type ReviewFeedback } from "./review-feedback.js";
@@ -210,7 +211,8 @@ export interface HeadlessProjectWorkflow {
   previewApprovedEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string): Promise<Awaited<ReturnType<ProjectTransactionService["preview"]>> & { previewToken: string; warnings: string[] }>;
   executeApprovedEdit(projectId: string, sequenceId: string, previewToken: string, lockedProject?: ProjectStore): Promise<ProjectEditResult & { undoId: string; seriesUndoId?: string; warnings: string[] }>;
   undoEdit(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision): Promise<HeadlessUndoResult>;
-  exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget): Promise<{ artifact: { path: string; digest: string; bytes: number; verified: true }; provenance: TimelineIrToFcpxmlResult["provenance"]; coverage: TimelineIrToFcpxmlResult["coverage"] }>;
+  exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget,
+    sequenceDimensions?: TimelineIrToFcpxmlOptions["sequenceDimensions"]): Promise<{ artifact: { path: string; digest: string; bytes: number; verified: true }; provenance: TimelineIrToFcpxmlResult["provenance"]; coverage: TimelineIrToFcpxmlResult["coverage"] }>;
   previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard?: boolean, page?: { planDigest: string; offset: number }): Promise<HeadlessRoughCutPreview>;
   executeRoughCut(request: HeadlessRoughCutExecutionRequest, signal?: AbortSignal): Promise<HeadlessRoughCutExecution>;
   verifyPublishableRoughCut(
@@ -791,7 +793,8 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     return { project: observed, verification: { verified: true, expectedDigest: record.beforeDigest, observedDigest } };
   }
 
-  private async prepareFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget) {
+  private async prepareFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget,
+    sequenceDimensions?: TimelineIrToFcpxmlOptions["sequenceDimensions"]) {
     const project = await this.open(projectId);
     if (project.timeline.sequence.id !== sequenceId || !sameRevision(project.timeline.revision, expectedRevision)) {
       throw new Error("HEADLESS_FCPXML_STALE: project target or revision does not match the requested export");
@@ -811,7 +814,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     }
     await this.verifyConnectedMediaMetadata(projectId, project.timeline);
     await this.verifyDissolveMetadata(project.timeline);
-    return compileTimelineIrToFcpxml(project.timeline, { target });
+    return compileTimelineIrToFcpxml(project.timeline, { target, sequenceDimensions });
   }
 
   public async inspectXmlReadiness(...args: Parameters<HeadlessProjectService["exportFcpxml"]>) {
@@ -823,8 +826,9 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     if (exists) throw new Error("FCPXML_OUTPUT_EXISTS");
   }
 
-  public async exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget) {
-    const compiled = await this.prepareFcpxml(projectId, sequenceId, expectedRevision, outputPath, target);
+  public async exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget,
+    sequenceDimensions?: TimelineIrToFcpxmlOptions["sequenceDimensions"]) {
+    const compiled = await this.prepareFcpxml(projectId, sequenceId, expectedRevision, outputPath, target, sequenceDimensions);
     const artifact = await writeVerifiedFcpxml(resolve(outputPath), compiled.xml, compiled.digest, false);
     return { artifact, provenance: compiled.provenance, coverage: compiled.coverage };
   }
