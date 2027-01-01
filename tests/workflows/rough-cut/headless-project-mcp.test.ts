@@ -986,6 +986,8 @@ test("headless media search returns both registered same-name sources through pr
       for (const token of ["frameReview", "targetSeconds", "nextCursor", "storyboardCursor", "reviewProposal"]) {
         assert.ok(guidance.includes(token), token);
       }
+      assert.match(guidance, /compactReview[\s\S]*positions/);
+      assert.doesNotMatch(guidance, /cursor. until exhausted/i);
       assert.match(guidance, /editor\.native\.media\.search/);
       assert.match(guidance, /live Browser/i);
     }

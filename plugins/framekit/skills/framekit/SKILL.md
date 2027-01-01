@@ -61,9 +61,14 @@ Never widen the search or connect to Final Cut for project footage.
 
 **Review silent footage.** Guided previews analyze registered videos first.
 Treat filename and whole-clip suggestions as unverified. Check missing actions,
-coverage and limitations. For each source follow its `analysis[].review` call to
-`rough-cut.plan` with `projectId` and `frameReview`. Repeat with `nextCursor` as
-`cursor` until exhausted. Use `targetSeconds` without a cursor to resample gaps.
+coverage and limitations. For `rough-cut.plan`, keep `projectId` and include
+`expectedRevision`, `mediaId` and `actions` inside every `frameReview`.
+Use `compactReview.arguments` when provided. For known times skip the index.
+Request up to 12 distinct `positions` per call. Keep the review fields and
+omit `indexOnly`, `additionalMediaIds` and `cursor` with positions. For grouped
+candidates include `scopeMediaIds` and each position’s `mediaId`, `indexId` and
+`candidateId`. Follow `nextCursor` as `cursor` only for unseen evidence.
+Stop paging when it is absent or repeats. Resample gaps with `targetSeconds`.
 Respect local-only review. Never upload frames or guess what an unseen image shows.
 Submit an `observation` using the issued page, source digest, frame ID and
 exact frame ticks. Mark uncertainty as unknown. Use `replan: true`. Compare
