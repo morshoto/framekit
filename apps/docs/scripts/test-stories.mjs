@@ -23,6 +23,23 @@ try {
   browser = await chromium.launch({ executablePath: process.env.STORYBOOK_CHROMIUM_PATH || undefined });
   await mkdir('artifacts/storybook', { recursive: true });
   for (const theme of ['light', 'dark']) {
+    const page = await browser.newPage();
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      for (const [story, title] of [['with-filename', 'preview.ts'], ['json', 'config.json']]) {
+        await page.goto(`${previewUrl('content-code-block--' + story)}&globals=theme:${theme}`, { waitUntil: 'networkidle' });
+        await page.getByText(title, { exact: true }).waitFor({ timeout: 5000 });
+        assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+        const snippet = page.getByRole('region', { name: 'Code snippet' });
+        const colors = await snippet.locator('code span').evaluateAll(tokens => tokens.map(token => getComputedStyle(token).color));
+        assert.ok(new Set(colors).size > 1, `Expected highlighted tokens in ${title}`);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await snippet.locator('..').screenshot({ path: `artifacts/storybook/${title}-${theme}-${width}.png` });
+      }
+    }
+    await page.close();
+  }
+  for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width: 320, height: 500 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));

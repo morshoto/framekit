@@ -24,3 +24,12 @@ export const WithFilename: Story = {
     code: 'const preview = {\n  parameters: { layout: "fullscreen" },\n};\n\nexport default preview;',
   },
 };
+
+export const Json: Story = {
+  name: 'JSON configuration',
+  args: {
+    title: 'config.json',
+    language: 'json',
+    code: '{\n  "theme": "dark",\n  "showLineNumbers": true\n}',
+  },
+};
