@@ -28,18 +28,18 @@ test('catalog installation commands agree across both locales and the checkout',
     ...locales.map(locale => `../content/docs/${locale}/installation.mdx`)];
   for (const path of paths) {
     const commands = (await read(path)).match(/^npx -y @morshoto\/framekit@.*$/gm);
-    assert.deepEqual(commands, ['npx -y @morshoto/framekit@0.3.4 mcp --headless'], path);
+    assert.deepEqual(commands, ['npx -y @morshoto/framekit@0.3.5 mcp --headless'], path);
   }
 });
 
 test('installation and historical handoff pages exclude native downloads', async () => {
   for (const locale of locales) {
-    for (const [slug, version] of [['installation', '0.3.4'], ['final-cut-pro', '0.3.2']]) {
+    for (const [slug, version] of [['installation', '0.3.5'], ['final-cut-pro', '0.3.2']]) {
       const page = await read(`../content/docs/${locale}/${slug}.mdx`);
       assert.ok(page.includes(locale === 'en'
         ? `v${version} does not ship a Workflow Extension`
         : `v${version} では Workflow Extension を配布していません`));
-      assert.doesNotMatch(page, /releases\/(?:latest|download\/v0\.3\.[24])/);
+      assert.doesNotMatch(page, /releases\/(?:latest|download\/v0\.3\.[245])/);
     }
   }
 });
