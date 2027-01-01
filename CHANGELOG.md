@@ -1,5 +1,100 @@
 # Changelog
 
+## [v0.3.6](https://github.com/morshoto/framekit/compare/v0.3.5...v0.3.6) - 2027-01-01
+
+### New Features
+- feat: bind narrative direction to reviewed briefs and plans by @morshoto in https://github.com/morshoto/framekit/pull/1363
+- feat: resolve evidence-backed timeline scenes by @morshoto in https://github.com/morshoto/framekit/pull/1365
+- test: compare synthetic DeepSkyLite store inventories by @morshoto in https://github.com/morshoto/framekit/pull/1367
+- feat: generate evidence-backed scene plans from briefs by @morshoto in https://github.com/morshoto/framekit/pull/1372
+- feat: generate evidence-backed storyboards by @morshoto in https://github.com/morshoto/framekit/pull/1375
+- feat: resume project editorial decisions across sessions by @morshoto in https://github.com/morshoto/framekit/pull/1369
+- feat: align contextual B-roll with narration by @morshoto in https://github.com/morshoto/framekit/pull/1377
+- feat: compare reference-paced creative treatments by @morshoto in https://github.com/morshoto/framekit/pull/1380
+- feat: trace first-edit observations and editorial decisions by @morshoto in https://github.com/morshoto/framekit/pull/1399
+- feat: bind offline execution to receiver epochs by @morshoto in https://github.com/morshoto/framekit/pull/1452
+### Bug Fixes
+- fix: bind recovery guidance to scoped job by @morshoto in https://github.com/morshoto/framekit/pull/1366
+- fix: reject restored sender claims in simulation by @morshoto in https://github.com/morshoto/framekit/pull/1368
+- fix: reject mismatched historical opening targets by @morshoto in https://github.com/morshoto/framekit/pull/1370
+- fix: recheck catalog after foreground waits by @morshoto in https://github.com/morshoto/framekit/pull/1371
+- test: bind First Light comparisons to dispatch by @morshoto in https://github.com/morshoto/framekit/pull/1382
+- test: compare First Light II evidence and recovery by @morshoto in https://github.com/morshoto/framekit/pull/1383
+- fix: reject conflicting recovery resume references by @morshoto in https://github.com/morshoto/framekit/pull/1405
+- fix: enable docs search after shortcut registration by @morshoto in https://github.com/morshoto/framekit/pull/1406
+- fix: reject replaced handoff receipts during verification by @morshoto in https://github.com/morshoto/framekit/pull/1408
+- fix: stabilize generated npm archive permissions by @morshoto in https://github.com/morshoto/framekit/pull/1412
+- fix: verify selected shot evidence in observation audits by @morshoto in https://github.com/morshoto/framekit/pull/1411
+- fix: recheck observation evidence on batch replay by @morshoto in https://github.com/morshoto/framekit/pull/1414
+- fix: reject incomplete toy store inventories by @morshoto in https://github.com/morshoto/framekit/pull/1417
+- fix: budget motion review across unconfirmed shots by @morshoto in https://github.com/morshoto/framekit/pull/1416
+- fix: clarify batch seek placement before submission by @morshoto in https://github.com/morshoto/framekit/pull/1415
+- fix: show grouped frame review requests by @morshoto in https://github.com/morshoto/framekit/pull/1425
+- fix: reject contradictory handoff paths before verification by @morshoto in https://github.com/morshoto/framekit/pull/1420
+- fix: bind First Light readback to the active project by @morshoto in https://github.com/morshoto/framekit/pull/1422
+- feat: report partial First Light III coverage by @morshoto in https://github.com/morshoto/framekit/pull/1423
+- fix: bind release checks to the requested ref by @morshoto in https://github.com/morshoto/framekit/pull/1424
+- fix: retain missing dispatch history after readback by @morshoto in https://github.com/morshoto/framekit/pull/1433
+- fix: count changed batch seek targets by @morshoto in https://github.com/morshoto/framekit/pull/1434
+- fix: guide short plans through timing review by @morshoto in https://github.com/morshoto/framekit/pull/1439
+- fix: reserve time for required shots during pruning by @morshoto in https://github.com/morshoto/framekit/pull/1443
+- fix: streamline installed delivery and preserve FCPXML dimensions by @morshoto in https://github.com/morshoto/framekit/pull/1455
+- fix: distinguish conflicting native sender evidence by @morshoto in https://github.com/morshoto/framekit/pull/1458
+### Documentation
+- research: prototype share receipt mock by @morshoto in https://github.com/morshoto/framekit/pull/905
+- research: compare public surface probe reports by @morshoto in https://github.com/morshoto/framekit/pull/908
+- test: evaluate XML-free Final Cut assembly by @morshoto in https://github.com/morshoto/framekit/pull/909
+- ci: isolate v0.3.5 provenance and suspend automatic tagpr by @morshoto in https://github.com/morshoto/framekit/pull/1386
+- fix: require the isolated v0.3.5 correction squash by @morshoto in https://github.com/morshoto/framekit/pull/1390
+- chore: pin the qualified isolated v0.3.5 squash by @morshoto in https://github.com/morshoto/framekit/pull/1398
+- perf: reduce Swift queues and reconcile release dispatches by @morshoto in https://github.com/morshoto/framekit/pull/1397
+- test: compare independent First Light delivery sessions by @morshoto in https://github.com/morshoto/framekit/pull/1402
+- docs: link the verified Framekit Registry listing by @morshoto in https://github.com/morshoto/framekit/pull/1407
+- feat: guide visual review and first-cut pacing by @morshoto in https://github.com/morshoto/framekit/pull/1400
+- test: measure installed blind edit runs by @morshoto in https://github.com/morshoto/framekit/pull/1337
+- fix: reject conflicting Final Cut publish receipts by @morshoto in https://github.com/morshoto/framekit/pull/1404
+- fix: diagnose authenticated release archive differences by @morshoto in https://github.com/morshoto/framekit/pull/1410
+- chore: sync shipped v0.3.5 metadata to main by @morshoto in https://github.com/morshoto/framekit/pull/1437
+- docs: show “Open with the pour” in both READMEs by @morshoto in https://github.com/morshoto/framekit/pull/1440
+- ci: resume tagpr PR updates on main for v0.3.6 by @morshoto in https://github.com/morshoto/framekit/pull/1438
+- fix: stabilize watcher and retain release-gate evidence by @morshoto in https://github.com/morshoto/framekit/pull/1457
+### Chores
+- chore(deps): update dev dependencies by @renovate[bot] in https://github.com/morshoto/framekit/pull/1349
+- chore(deps): update dependency test-exclude@8.0.0>glob to v15 [security] by @renovate[bot] in https://github.com/morshoto/framekit/pull/1446
+- chore(deps): update dependency test-exclude@8.0.0>glob to v15.0.14 [security] by @renovate[bot] in https://github.com/morshoto/framekit/pull/1447
+- chore(deps): update dependency fsspec to v2026.9.0 by @renovate[bot] in https://github.com/morshoto/framekit/pull/1379
+- fix(deps): update dependency @fontsource/noto-sans-jp to v5.3.2 by @renovate[bot] in https://github.com/morshoto/framekit/pull/1378
+- chore(deps): update github actions by @renovate[bot] in https://github.com/morshoto/framekit/pull/1348
+- chore(deps): update dependency @joshwooding/vite-plugin-react-docgen-typescript@0.7.0>glob to v15 [security] by @renovate[bot] in https://github.com/morshoto/framekit/pull/1445
+### Other changes
+- test: compare First Light III treatment mappings by @morshoto in https://github.com/morshoto/framekit/pull/1364
+- test: measure offline Final Cut inspector accuracy by @morshoto in https://github.com/morshoto/framekit/pull/1373
+- test: isolate simulated Final Cut edit effects by @morshoto in https://github.com/morshoto/framekit/pull/1374
+- test: evaluate clone-only SQLite recovery safeguards by @morshoto in https://github.com/morshoto/framekit/pull/1376
+- test: verify offline timeline semantics and loss by @morshoto in https://github.com/morshoto/framekit/pull/1381
+- fix: preserve headless media validation on main by @morshoto in https://github.com/morshoto/framekit/pull/1392
+- chore: Delete .github/workflows/benchmark.yml by @morshoto in https://github.com/morshoto/framekit/pull/1395
+- perf: group installed first-edit discovery across sources by @morshoto in https://github.com/morshoto/framekit/pull/1401
+- test: check paused recovery workers for replaced journals by @morshoto in https://github.com/morshoto/framekit/pull/1403
+- test: verify sealed blind review evidence by @morshoto in https://github.com/morshoto/framekit/pull/1409
+- test: reject revoked work at the simulated receiver by @morshoto in https://github.com/morshoto/framekit/pull/1413
+- docs: align editing guidance with shipped v0.3.5 by @morshoto in https://github.com/morshoto/framekit/pull/1346
+- test: compare reopened toy rows with independent timelines by @morshoto in https://github.com/morshoto/framekit/pull/1418
+- fix: distinguish outside writes in receiver simulations by @morshoto in https://github.com/morshoto/framekit/pull/1421
+- test: compare synthetic Final Cut observation routes by @morshoto in https://github.com/morshoto/framekit/pull/1419
+- fix: reject XML child substitutions during readback by @morshoto in https://github.com/morshoto/framekit/pull/1428
+- test: compare recovery routes on one timeline by @morshoto in https://github.com/morshoto/framekit/pull/1429
+- test: verify receiver preservation with independent reads by @morshoto in https://github.com/morshoto/framekit/pull/1430
+- test: reject mislabeled offline research trials by @morshoto in https://github.com/morshoto/framekit/pull/1431
+- test: check receiver exclusion across restored stores by @morshoto in https://github.com/morshoto/framekit/pull/1432
+- feat: consolidate four first-attempt evidence rows by @morshoto in https://github.com/morshoto/framekit/pull/1444
+- perf: retrieve indexed frames across sources by @morshoto in https://github.com/morshoto/framekit/pull/1442
+- chore(deps): bump pyarrow from 23.0.1 to 26.0.1 in /scripts/benchmarks/ai-editing by @dependabot[bot] in https://github.com/morshoto/framekit/pull/1426
+- perf: reduce project reads during mixed-source frame review by @morshoto in https://github.com/morshoto/framekit/pull/1454
+- feat: distinguish absent and interrupted tutorial actions by @morshoto in https://github.com/morshoto/framekit/pull/1450
+- test: verify deployed Pages navigation and search by @morshoto in https://github.com/morshoto/framekit/pull/1456
+- test: verify documentation snippet browser behavior by @morshoto in https://github.com/morshoto/framekit/pull/1459
+
 ## [v0.3.5](https://github.com/morshoto/framekit/compare/v0.3.4...v0.3.5) - 2026-12-28
 
 ### New Features
