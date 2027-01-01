@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { existsSync, utimesSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -107,7 +107,7 @@ test("watch reruns the selected test and cleans isolated state on termination", 
   const edited = (await readFile(watched, 'utf8')).replace('WANTED', 'RERUN');
   await writeFile(watched, edited);
   const retry = setInterval(() => {
-    if (existsSync(watched)) utimesSync(watched, new Date(), new Date());
+    if (existsSync(watched)) writeFileSync(watched, edited + "\n");
   }, 1000);
   t.after(() => clearInterval(retry));
   await until(() => output.includes('RERUN'));
