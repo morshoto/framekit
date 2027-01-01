@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, utimesSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -102,8 +102,16 @@ test("watch reruns the selected test and cleans isolated state on termination", 
   // runner to finish the first cycle before triggering the watched edit.
   await until(() => output.includes('WANTED') && output.includes('duration_ms'));
   const { env } = JSON.parse(await readFile(join(root, 'observed.json'), 'utf8'));
-  await writeFile(join(root, files[0]!), (await readFile(join(root, files[0]!), 'utf8')).replace('WANTED', 'RERUN'));
+  // Node can register the watcher after printing the first summary.
+  const watched = join(root, files[0]!);
+  const edited = (await readFile(watched, 'utf8')).replace('WANTED', 'RERUN');
+  await writeFile(watched, edited);
+  const retry = setInterval(() => {
+    if (existsSync(watched)) utimesSync(watched, new Date(), new Date());
+  }, 1000);
+  t.after(() => clearInterval(retry));
   await until(() => output.includes('RERUN'));
+  clearInterval(retry);
   child.kill('SIGTERM');
   await closed;
   assert.equal(existsSync(env.FRAMEKIT_TEST_STATE_DIR), false);
