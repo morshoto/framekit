@@ -3077,6 +3077,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/release-gate-ci.test.ts": [
+      "\"full validation retains the release gate's own test evidence even when the second run fails\""
+    ],
     "tests/integration/git-hooks.test.ts": [
       "\"commit validation forces headless fixture isolation\"",
       "\"complete hook checks the active index without pnpm or working tree content\"",
@@ -3148,6 +3151,9 @@
       "\"passive references never bootstrap a bridge or prepare a replacement\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
+      "`conflicting sender evidence ${suffix} preserves the pending identity and blocks retry`",
+      "\"a matching settlement cannot mask a second sender identity\"",
+      "\"case variants cannot authenticate an otherwise matching tracked sender\"",
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
       "`orphan ${suffix} blocks entry and acquisition even without pending bytes`",
       "\"a conflicting durable dispatch marker prevents preflight cleanup\"",
@@ -3378,6 +3384,7 @@
       "\"split preview uses an explicit nonzero fractional frame grid without rounding\""
     ],
     "tests/integration/focused-runner.test.ts": [
+      "\"bounded test concurrency runs every selected file and rejects invalid limits\"",
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [

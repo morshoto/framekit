@@ -36,6 +36,12 @@ skip reasons. Coverage includes unvisited source files and has no global
 threshold. Compact JSON/JUnit/coverage artifacts retain provenance and failing
 seed diagnostics; raw V8 temporary data is not uploaded.
 
+On a busy machine, run `FRAMEKIT_TEST_CONCURRENCY=4 pnpm run test` to limit
+parallel test files. The same positive integer setting applies to the test run
+inside `pnpm run release-gate`. Omitting it keeps Node’s default. The runner
+records an explicit limit in the test metadata. Test selection and timeouts
+stay unchanged.
+
 Use `pnpm test --file <reviewed-test-path> --test-name-pattern <regex>` or
 `pnpm run test:watch --file <reviewed-test-path>` for isolated focused feedback.
 See the [suite commands, responsibility layout, and discovery boundaries](../tests/README.md)
